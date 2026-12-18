@@ -1,3 +1,4 @@
+import { createExpenseExtractionService } from "./ai";
 import { GrpcService } from "./grpcService";
 import { KafkaService } from "./kafka/kafkaService";
 import { PostgresService } from "./postgres/postgresService";
@@ -11,7 +12,13 @@ async function main() {
 
   await postgresService.init();
 
-  const telegramService = new TelegramService(grpcService, postgresService);
+  const expenseExtractionService = createExpenseExtractionService();
+
+  const telegramService = new TelegramService(
+    grpcService,
+    postgresService,
+    expenseExtractionService,
+  );
 
   const kafkaService = new KafkaService(postgresService, telegramService);
 

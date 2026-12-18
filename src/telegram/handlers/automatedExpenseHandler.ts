@@ -1,20 +1,21 @@
 import type { Message } from "telegraf/typings/core/types/typegram";
-import type {
-  AdvancedResponse,
-  MessageHandler,
-  TextMessageContext,
-} from "./messageHandler.interface";
 import { repliedMessageSenderIsBot } from "../../ctxHelpers";
+import { UserError } from "../../exceptions";
+import type { GrpcService } from "../../grpcService";
 import type {
   Notification,
   PostgresService,
 } from "../../postgres/postgresService";
+import type { ExpenseInfo } from "../../proto/proto/ExpenseInfo";
 import type { NewExpenseRequest } from "../../proto/proto/NewExpenseRequest";
 import { formatDate, isValidDate, parseDate } from "../../utils";
-import type { GrpcService } from "../../grpcService";
-import { UserError } from "../../exceptions";
 import type { ActiveChatInfo } from "../messageHandlerService";
-import type { ExpenseInfo } from "../../proto/proto/ExpenseInfo";
+import type {
+  AdvancedResponse,
+  MessageContext,
+  MessageHandler,
+} from "./messageHandler.interface";
+import { assertTextMessage, isTextMessage } from "./messageHandler.interface";
 
 /*
 
@@ -49,11 +50,9 @@ export class AutomatedExpenseHandler implements MessageHandler {
     private readonly postgresService: PostgresService,
   ) {}
 
-  shouldHandle(
-    ctx: TextMessageContext,
-    _: Map<number, ActiveChatInfo>,
-  ): boolean {
+  shouldHandle(ctx: MessageContext, _: Map<number, ActiveChatInfo>): boolean {
     if (
+      !isTextMessage(ctx) ||
       !ctx.message.reply_to_message ||
       !("text" in ctx.message.reply_to_message)
     ) {
@@ -75,9 +74,11 @@ export class AutomatedExpenseHandler implements MessageHandler {
   }
 
   async handle(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     _: Map<number, ActiveChatInfo>,
   ): Promise<AdvancedResponse> {
+    assertTextMessage(ctx);
+
     const oldMessage = ctx.message.reply_to_message as Message.TextMessage;
 
     const oldMessageId = oldMessage.message_id;

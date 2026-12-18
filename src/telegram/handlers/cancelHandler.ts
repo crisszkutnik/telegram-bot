@@ -1,21 +1,25 @@
 import type { ActiveChatInfo } from "../messageHandlerService";
-import type {
-  MessageHandler,
-  TextMessageContext,
+import {
+  type MessageContext,
+  type MessageHandler,
+  assertTextMessage,
+  isTextMessage,
 } from "./messageHandler.interface";
 
 export class CancelHandler implements MessageHandler {
   shouldHandle(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     _chatInfo: Map<number, ActiveChatInfo>,
   ): boolean {
-    return ctx.message.text.toLowerCase() === "cancelar";
+    return isTextMessage(ctx) && ctx.message.text.toLowerCase() === "cancelar";
   }
 
   async handle(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     chatInfo: Map<number, ActiveChatInfo>,
   ): Promise<string> {
+    assertTextMessage(ctx);
+
     chatInfo.delete(ctx.message.chat.id);
 
     return "Cancelado exitosamente";

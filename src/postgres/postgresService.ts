@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import type { ExpenseCatalog } from "../ai/types";
 import { DB_MAX_CONNECTIONS, DB_URL } from "../config";
 import { createLogger } from "../utils";
 
@@ -46,6 +47,45 @@ export class PostgresService {
 
     const row = ret[0] as { telegram_user_id: string } | undefined;
     return row?.telegram_user_id;
+  }
+
+  async getExpenseCatalog(userId: string): Promise<ExpenseCatalog> {
+    const [paymentMethodRows, categoryRows] = await Promise.all([
+      this
+        .sql`SELECT name FROM public.payment_method WHERE user_id = ${userId} ORDER BY name`,
+      this.sql`
+        SELECT c.name AS category_name, s.name AS subcategory_name
+        FROM public.category c
+        LEFT JOIN public.subcategory s ON s.category_id = c.id
+        WHERE c.user_id = ${userId}
+        ORDER BY c.name, s.name
+      `,
+    ]);
+
+    const categories = new Map<string, string[]>();
+
+    for (const row of categoryRows as unknown as {
+      category_name: string;
+      subcategory_name: string | null;
+    }[]) {
+      const subcategories = categories.get(row.category_name) ?? [];
+
+      if (row.subcategory_name !== null) {
+        subcategories.push(row.subcategory_name);
+      }
+
+      categories.set(row.category_name, subcategories);
+    }
+
+    return {
+      paymentMethods: (paymentMethodRows as unknown as { name: string }[]).map(
+        (row) => row.name,
+      ),
+      categories: [...categories].map(([name, subcategories]) => ({
+        name,
+        subcategories,
+      })),
+    };
   }
 
   async getNotification(
