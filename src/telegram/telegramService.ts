@@ -1,55 +1,53 @@
-import { Telegraf } from "telegraf";
-import { TELEGRAM_BOT_TOKEN } from "../config";
-import type { GrpcService } from "../grpcService";
-import type {
-  ResponseOptions,
-  TextMessageContext,
-} from "./handlers/messageHandler.interface";
-import { CancelHandler } from "./handlers/cancelHandler";
-import { GastoHandler } from "./handlers/gastoHandler";
-import { DefaultHandler } from "./handlers/defaultHandler";
-import { createLogger, escapeMarkdownMessage } from "../utils";
 import { randomUUID } from "node:crypto";
-import type { PostgresService } from "../postgres/postgresService";
-import { AutomatedExpenseHandler } from "./handlers/automatedExpenseHandler";
-import { MessageHandlerService } from "./messageHandlerService";
+import { Telegraf } from "telegraf";
 import type { ExtraReplyMessage } from "telegraf/typings/telegram-types";
+import { TELEGRAM_BOT_TOKEN } from "../config";
+import { createLogger } from "../utils";
+import type { ResponseOptions } from "./handlers/messageHandler.interface";
+import {
+  type MessageContext,
+  type MessageHandler,
+  describeMessage,
+  isTextMessage,
+  isVoiceOrAudioMessage,
+} from "./handlers/messageHandler.interface";
+import { MessageHandlerService } from "./messageHandlerService";
 
 export class TelegramService {
   readonly bot: Telegraf;
   private readonly logger = createLogger(TelegramService.name);
-  private readonly messageHandlerService;
+  private readonly messageHandlerService: MessageHandlerService;
 
   constructor(
-    private readonly grpcService: GrpcService,
-    private readonly postgresService: PostgresService,
+    handlers: MessageHandler[],
+    bot = new Telegraf(TELEGRAM_BOT_TOKEN),
   ) {
-    this.bot = new Telegraf(TELEGRAM_BOT_TOKEN);
-
-    this.messageHandlerService = new MessageHandlerService(this, [
-      new CancelHandler(),
-      new GastoHandler(this.grpcService, this.postgresService),
-      new AutomatedExpenseHandler(this.grpcService, this.postgresService),
-      new DefaultHandler(),
-    ]);
+    this.bot = bot;
+    this.messageHandlerService = new MessageHandlerService(this, handlers);
 
     this.bot.on("message", async (ctx) => {
-      if (!("message" in ctx) || !("text" in ctx.message)) {
+      if (!("message" in ctx)) {
         return;
       }
 
-      const coercedContext = ctx as TextMessageContext;
-      coercedContext.correlationId = randomUUID();
+      const messageContext = ctx as MessageContext;
 
-      coercedContext.message.reply_to_message;
+      if (
+        !isTextMessage(messageContext) &&
+        !isVoiceOrAudioMessage(messageContext)
+      ) {
+        return;
+      }
+
+      messageContext.correlationId = randomUUID();
 
       this.logger.info("Message received", {
-        messageContent: coercedContext.message.text,
-        chatId: coercedContext.message.chat.id,
-        correlationId: coercedContext.correlationId,
+        messageContent: describeMessage(messageContext),
+        chatId: messageContext.message.chat.id,
+        correlationId: messageContext.correlationId,
       });
 
-      this.messageHandlerService.handleMessage(coercedContext);
+      this.messageHandlerService.handleMessage(messageContext);
     });
   }
 
@@ -63,11 +61,9 @@ export class TelegramService {
     msg: string,
     options?: ResponseOptions,
   ) {
-    const finalMsg = options?.isMarkdown ? escapeMarkdownMessage(msg) : msg;
-
     const opts: ExtraReplyMessage = {};
 
-    if (options?.isMarkdown) {
+    if (options?.isMarkdownV2) {
       opts.parse_mode = "MarkdownV2";
     }
 
@@ -77,6 +73,6 @@ export class TelegramService {
       };
     }
 
-    return await this.bot.telegram.sendMessage(chatId, finalMsg, opts);
+    return await this.bot.telegram.sendMessage(chatId, msg, opts);
   }
 }

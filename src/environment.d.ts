@@ -8,5 +8,13 @@ namespace NodeJS {
     KAFKA_CLIENT_ID: string;
     KAFKA_BROKERS: string;
     KAFKA_CONSUMER_GROUP_ID: string;
+    AI_PROVIDER: string;
+    GEMINI_API_KEY: string;
+    GEMINI_MODEL: string;
+    AI_BASE_URL: string;
+    AI_API_KEY: string;
+    AI_TRANSCRIPTION_MODEL: string;
+    AI_EXTRACTION_MODEL: string;
+    AI_REQUEST_TIMEOUT_MS: string;
   }
 }

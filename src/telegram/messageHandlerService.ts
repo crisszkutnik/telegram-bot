@@ -3,9 +3,10 @@ import { GrpcError } from "../grpcService";
 import { createLogger } from "../utils";
 import type {
   AdvancedResponse,
+  MessageContext,
   MessageHandler,
-  TextMessageContext,
 } from "./handlers/messageHandler.interface";
+import { describeMessage } from "./handlers/messageHandler.interface";
 import type { TelegramService } from "./telegramService";
 
 export enum ChatStatus {
@@ -30,7 +31,7 @@ export class MessageHandlerService {
     private readonly handlers: MessageHandler[],
   ) {}
 
-  async handleMessage(ctx: TextMessageContext) {
+  async handleMessage(ctx: MessageContext) {
     const handler = this.handlers.find((h) => h.shouldHandle(ctx, chatStatus));
 
     if (!handler) {
@@ -62,7 +63,7 @@ export class MessageHandlerService {
   }
 
   private async runPostMessageHandler(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     response: AdvancedResponse,
   ) {
     try {
@@ -73,12 +74,12 @@ export class MessageHandlerService {
       this.logger.error({
         message: e,
         correlationId: ctx.correlationId,
-        originalMessage: ctx.message.text,
+        originalMessage: describeMessage(ctx),
       });
     }
   }
 
-  private async handleError(ctx: TextMessageContext, e: Error) {
+  private async handleError(ctx: MessageContext, e: Error) {
     if (e instanceof UserError) {
       await ctx.telegram.sendMessage(ctx.message.chat.id, e.message);
       return;
@@ -98,11 +99,11 @@ export class MessageHandlerService {
     this.logger.error({
       message: e,
       correlationId: ctx.correlationId,
-      originalMessage: ctx.message.text,
+      originalMessage: describeMessage(ctx),
     });
   }
 
-  private async handleGrpcError(ctx: TextMessageContext, e: GrpcError) {
+  private async handleGrpcError(ctx: MessageContext, e: GrpcError) {
     await ctx.telegram.sendMessage(ctx.message.chat.id, e.getUserMessage());
   }
 }

@@ -1,5 +1,5 @@
-import winston from "winston";
 import { format } from "logform";
+import winston from "winston";
 
 export function countCharacter(string: string, character: string) {
   let count = 0;
@@ -48,38 +48,11 @@ export function parseDate(dateStr: string) {
   return new Date(dateStr);
 }
 
-// TODO: Make sure this works correctly. Commenting chars I have not had time to verify yet
-const specialChars = {
-  /*_: "\\_",
-  "*": "\\*",
-  "[": "\\[",
-  "]": "\\]",
-  "(": "\\(",
-  ")": "\\)",
-  "~": "\\~",
-  "`": "\\`",
-  ">": "\\>",
-  "#": "\\#",
-  "+": "\\+",*/
-  "-": "\\-",
-  /*"=": "\\=",
-  "|": "\\|",
-  "{": "\\{",
-  "}": "\\}",*/
-  ".": "\\.",
-  // "!": "\\!",
-};
+// Telegram MarkdownV2 requires escaping every character with special meaning.
+const MARKDOWN_V2_SPECIAL_CHARS = /[\\_*[\]()~`>#+\-=|{}.!]/g;
 
-const escapeRegex = new RegExp(
-  `[${Object.values(specialChars).join("")}]`,
-  "g",
-);
-
-export function escapeMarkdownMessage(message: string): string {
-  return message.replace(
-    escapeRegex,
-    (r) => specialChars[r as keyof typeof specialChars] || r,
-  );
+export function escapeMarkdownV2(value: string | number | undefined): string {
+  return String(value ?? "").replace(MARKDOWN_V2_SPECIAL_CHARS, "\\$&");
 }
 
 export function createLogger(serviceName: string) {

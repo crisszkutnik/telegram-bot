@@ -10,10 +10,14 @@ import {
   parseDate,
 } from "../../utils";
 import type { ActiveChatInfo } from "../messageHandlerService";
-import type {
-  AdvancedResponse,
-  MessageHandler,
-  TextMessageContext,
+import { buildExpenseSummary } from "./expenseSummary";
+import {
+  type AdvancedResponse,
+  type MessageContext,
+  type MessageHandler,
+  type TextMessageContext,
+  assertTextMessage,
+  isTextMessage,
 } from "./messageHandler.interface";
 
 /*
@@ -60,10 +64,10 @@ export class GastoHandler implements MessageHandler {
   ) {}
 
   shouldHandle(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     _chatInfo: Map<number, ActiveChatInfo>,
   ): boolean {
-    if (ctx.message.reply_to_message) {
+    if (!isTextMessage(ctx) || ctx.message.reply_to_message) {
       return false;
     }
 
@@ -74,9 +78,11 @@ export class GastoHandler implements MessageHandler {
   }
 
   async handle(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     _chatInfo: Map<number, ActiveChatInfo>,
   ): Promise<AdvancedResponse> {
+    assertTextMessage(ctx);
+
     const lines = ctx.message.text.split("\n");
 
     return await this.handleSingleMessage(ctx, lines as SingleMessageTypes);
@@ -98,28 +104,19 @@ export class GastoHandler implements MessageHandler {
       );
     }
 
-    const expenseRequest = {
+    const expenseRequest: NewExpenseRequest = {
       userId,
       expenseInfo,
-    } as NewExpenseRequest;
+    };
 
     await this.grpcService.addExpense(expenseRequest);
 
-    const message = `Se registro exitosamente el siguiente gasto
-      
-      - *__Nombre:__* ${expenseInfo.name}
-      - *__Metodo de pago:__* ${expenseInfo.paymentMethodName}
-      - *__Moneda:__* ${expenseInfo.currency}
-      - *__Monto:__* ${expenseInfo.amount}
-      - *__Categoria:__* ${expenseInfo.categoryName}
-      - *__Subcategoria:__* ${expenseInfo.subcategoryName || ""}
-      - *__Fecha:__* ${expenseInfo.date}
-      `;
+    const message = buildExpenseSummary(expenseInfo);
 
     return {
       message,
       options: {
-        isMarkdown: true,
+        isMarkdownV2: true,
         replyToMessage: ctx.message.message_id,
       },
     };
@@ -163,7 +160,7 @@ export class GastoHandler implements MessageHandler {
       categoryName,
       subcategoryName,
       date: formattedDate,
-    } as ExpenseInfo;
+    };
   }
 
   private getSubcategory(

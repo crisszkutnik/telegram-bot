@@ -1,6 +1,13 @@
+import { createExpenseExtractionService } from "./ai";
+import { TemporaryAudioStore } from "./audio/temporaryAudioStore";
 import { GrpcService } from "./grpcService";
 import { KafkaService } from "./kafka/kafkaService";
 import { PostgresService } from "./postgres/postgresService";
+import { AudioExpenseHandler } from "./telegram/handlers/audioExpenseHandler";
+import { AutomatedExpenseHandler } from "./telegram/handlers/automatedExpenseHandler";
+import { CancelHandler } from "./telegram/handlers/cancelHandler";
+import { DefaultHandler } from "./telegram/handlers/defaultHandler";
+import { GastoHandler } from "./telegram/handlers/gastoHandler";
 import { TelegramService } from "./telegram/telegramService";
 
 async function main() {
@@ -11,11 +18,30 @@ async function main() {
 
   await postgresService.init();
 
-  const telegramService = new TelegramService(grpcService, postgresService);
+  const expenseExtractionService = createExpenseExtractionService();
+  const temporaryAudioStore = new TemporaryAudioStore();
+
+  await temporaryAudioStore.cleanup();
+
+  const telegramService = new TelegramService([
+    new CancelHandler(),
+    new AudioExpenseHandler(
+      grpcService,
+      postgresService,
+      expenseExtractionService,
+      temporaryAudioStore,
+    ),
+    new GastoHandler(grpcService, postgresService),
+    new AutomatedExpenseHandler(grpcService, postgresService),
+    new DefaultHandler(),
+  ]);
 
   const kafkaService = new KafkaService(postgresService, telegramService);
 
   await Promise.all([telegramService.launch(), kafkaService.init()]);
 }
 
-main();
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exit(1);
+});

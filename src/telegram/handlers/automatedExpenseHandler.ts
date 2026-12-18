@@ -1,20 +1,22 @@
-import type { Message } from "telegraf/typings/core/types/typegram";
-import type {
-  AdvancedResponse,
-  MessageHandler,
-  TextMessageContext,
-} from "./messageHandler.interface";
 import { repliedMessageSenderIsBot } from "../../ctxHelpers";
+import { UserError } from "../../exceptions";
+import type { GrpcService } from "../../grpcService";
+import { isAutomatedExpensePrompt } from "../../notifications";
 import type {
   Notification,
   PostgresService,
 } from "../../postgres/postgresService";
+import type { ExpenseInfo } from "../../proto/proto/ExpenseInfo";
 import type { NewExpenseRequest } from "../../proto/proto/NewExpenseRequest";
 import { formatDate, isValidDate, parseDate } from "../../utils";
-import type { GrpcService } from "../../grpcService";
-import { UserError } from "../../exceptions";
 import type { ActiveChatInfo } from "../messageHandlerService";
-import type { ExpenseInfo } from "../../proto/proto/ExpenseInfo";
+import { buildExpenseSummary } from "./expenseSummary";
+import type {
+  AdvancedResponse,
+  MessageContext,
+  MessageHandler,
+} from "./messageHandler.interface";
+import { assertTextMessage, isTextMessage } from "./messageHandler.interface";
 
 /*
 
@@ -49,36 +51,42 @@ export class AutomatedExpenseHandler implements MessageHandler {
     private readonly postgresService: PostgresService,
   ) {}
 
-  shouldHandle(
-    ctx: TextMessageContext,
-    _: Map<number, ActiveChatInfo>,
-  ): boolean {
+  shouldHandle(ctx: MessageContext, _: Map<number, ActiveChatInfo>): boolean {
     if (
+      !isTextMessage(ctx) ||
       !ctx.message.reply_to_message ||
       !("text" in ctx.message.reply_to_message)
     ) {
       return false;
     }
 
-    const oldMessage = ctx.message.reply_to_message as Message.TextMessage;
+    const oldMessageText = ctx.message.reply_to_message.text;
 
     // Maybe try to validate message with the 'notifications' table
     // since we have the message ID there?
 
     return (
       !repliedMessageSenderIsBot(ctx) &&
-      oldMessage.text !== undefined &&
-      oldMessage.text.startsWith(
-        "Detectamos el siguiente gasto en la aplicacion",
-      )
+      oldMessageText !== undefined &&
+      isAutomatedExpensePrompt(oldMessageText)
     );
   }
 
   async handle(
-    ctx: TextMessageContext,
+    ctx: MessageContext,
     _: Map<number, ActiveChatInfo>,
   ): Promise<AdvancedResponse> {
-    const oldMessage = ctx.message.reply_to_message as Message.TextMessage;
+    assertTextMessage(ctx);
+
+    const oldMessage = ctx.message.reply_to_message;
+
+    if (
+      oldMessage === undefined ||
+      !("text" in oldMessage) ||
+      oldMessage.text === undefined
+    ) {
+      throw new Error("Expected a reply to an automated expense notification");
+    }
 
     const oldMessageId = oldMessage.message_id;
     const telegramUserId = ctx.message.from.id;
@@ -105,28 +113,22 @@ export class AutomatedExpenseHandler implements MessageHandler {
 
     const expenseInfo = this.processMessageText(ctx.message.text, notification);
 
-    const expenseRequest = {
+    const expenseRequest: NewExpenseRequest = {
       userId,
       expenseInfo,
-    } as NewExpenseRequest;
+    };
 
     await this.grpcService.addExpense(expenseRequest);
 
-    const message = `Se guardo exitosamente el siguiente gasto:
-          
-          - *__Nombre:__* ${expenseInfo.name}
-          - *__Metodo de pago:__* ${expenseInfo.paymentMethodName}
-          - *__Moneda:__* ${expenseInfo.currency}
-          - *__Monto:__* ${expenseInfo.amount}
-          - *__Categoria:__* ${expenseInfo.categoryName}
-          - *__Subcategoria:__* ${expenseInfo.subcategoryName || ""}
-          - *__Fecha:__* ${expenseInfo.date}
-          `;
+    const message = buildExpenseSummary(
+      expenseInfo,
+      "Se guardo exitosamente el siguiente gasto",
+    );
 
     return {
-      message: message,
+      message,
       options: {
-        isMarkdown: true,
+        isMarkdownV2: true,
         replyToMessage: ctx.message.message_id,
       },
       postMessageHandle: async () => {
@@ -167,7 +169,7 @@ export class AutomatedExpenseHandler implements MessageHandler {
       categoryName: category,
       subcategoryName: subcategory,
       date: formattedDate,
-    } as ExpenseInfo;
+    };
   }
 
   private getFormattedDate(
@@ -194,9 +196,15 @@ export class AutomatedExpenseHandler implements MessageHandler {
         break;
       }
 
-      const [fieldName, fieldValueFull] = parts[i].split(":");
+      const line = parts[i];
+      const separatorIndex = line.indexOf(":");
 
-      const fieldValue = fieldValueFull.trim();
+      if (separatorIndex === -1) {
+        continue;
+      }
+
+      const fieldName = line.slice(0, separatorIndex).trim();
+      const fieldValue = line.slice(separatorIndex + 1).trim();
 
       overrideFields[fieldName] = fieldValue;
     }
