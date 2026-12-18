@@ -25,6 +25,7 @@ export interface ExtractedExpense {
 }
 
 export interface ExpenseExtractionService {
+  readonly maxAudioBytes: number;
   extractExpense(
     audio: AudioInput,
     catalog: ExpenseCatalog,

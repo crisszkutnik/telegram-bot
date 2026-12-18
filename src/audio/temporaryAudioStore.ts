@@ -28,4 +28,10 @@ export class TemporaryAudioStore {
   async remove(filePath: string): Promise<void> {
     await rm(filePath, { force: true });
   }
+
+  // Removes files left behind by a previous pod/process (for example after a
+  // crash before the `finally` cleanup ran).
+  async cleanup(): Promise<void> {
+    await rm(this.directory, { recursive: true, force: true });
+  }
 }

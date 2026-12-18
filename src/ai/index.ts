@@ -12,6 +12,18 @@ import { GeminiExpenseExtractionService } from "./geminiExpenseExtractionService
 import { OpenAiCompatibleExpenseExtractionService } from "./openAiCompatibleExpenseExtractionService";
 import type { ExpenseExtractionService } from "./types";
 
+type AiProvider = "gemini" | "openai-compatible";
+
+function parseProvider(value: string): AiProvider {
+  if (value === "gemini" || value === "openai-compatible") {
+    return value;
+  }
+
+  throw new Error(
+    `Unsupported AI_PROVIDER "${value}". Expected "gemini" or "openai-compatible"`,
+  );
+}
+
 /*
 Single place to swap the AI provider/model used to understand audio expenses.
 `AI_PROVIDER` selects the implementation:
@@ -19,7 +31,9 @@ Single place to swap the AI provider/model used to understand audio expenses.
 - "openai-compatible": transcription + chat completions on any OpenAI-compatible endpoint.
 */
 export function createExpenseExtractionService(): ExpenseExtractionService {
-  switch (AI_PROVIDER.trim().toLowerCase()) {
+  const provider = parseProvider(AI_PROVIDER);
+
+  switch (provider) {
     case "gemini":
       return new GeminiExpenseExtractionService({
         apiKey: GEMINI_API_KEY,
@@ -34,9 +48,5 @@ export function createExpenseExtractionService(): ExpenseExtractionService {
         extractionModel: AI_EXTRACTION_MODEL,
         timeoutMs: AI_REQUEST_TIMEOUT_MS,
       });
-    default:
-      throw new Error(
-        `Unsupported AI_PROVIDER "${AI_PROVIDER}". Expected "gemini" or "openai-compatible"`,
-      );
   }
 }

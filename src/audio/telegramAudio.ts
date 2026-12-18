@@ -1,16 +1,8 @@
 import type { Telegram } from "telegraf";
+import { UserError } from "../exceptions";
+import type { AudioFormat } from "./mime";
 
-const EXTENSION_BY_MIME_TYPE: Record<string, string> = {
-  "audio/ogg": "ogg",
-  "audio/opus": "opus",
-  "audio/mpeg": "mp3",
-  "audio/mp4": "m4a",
-  "audio/x-m4a": "m4a",
-  "audio/wav": "wav",
-  "audio/x-wav": "wav",
-  "audio/webm": "webm",
-  "audio/flac": "flac",
-};
+const DOWNLOAD_TIMEOUT_MS = 30000;
 
 export interface DownloadedAudio {
   data: Buffer;
@@ -22,10 +14,21 @@ export interface DownloadedAudio {
 export async function downloadTelegramAudio(
   telegram: Telegram,
   fileId: string,
-  mimeType: string,
+  format: AudioFormat,
 ): Promise<DownloadedAudio> {
   const fileUrl = await telegram.getFileLink(fileId);
-  const response = await fetch(fileUrl);
+
+  let response: Response;
+
+  try {
+    response = await fetch(fileUrl, {
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+  } catch {
+    throw new UserError(
+      "No pude descargar el audio de Telegram. Por favor vuelve a intentar",
+    );
+  }
 
   if (!response.ok) {
     throw new Error(
@@ -33,12 +36,10 @@ export async function downloadTelegramAudio(
     );
   }
 
-  const extension = EXTENSION_BY_MIME_TYPE[mimeType] ?? "ogg";
-
   return {
     data: Buffer.from(await response.arrayBuffer()),
-    extension,
-    fileName: `audio.${extension}`,
-    mimeType,
+    extension: format.extension,
+    fileName: `audio.${format.extension}`,
+    mimeType: format.mimeType,
   };
 }

@@ -1,13 +1,15 @@
+import { normalizeAudioMimeType } from "../audio/mime";
 import { UserError } from "../exceptions";
-import { createLogger, formatDate } from "../utils";
+import { createLogger } from "../utils";
 import {
   SUPPORTED_CURRENCIES,
   UNSPECIFIED_VALUE,
+  buildExpenseFieldDescriptions,
   buildExpenseSystemPrompt,
   parseExtractionJson,
-  validateExpenseCatalog,
   validateExtractedExpense,
 } from "./extraction";
+import { fetchAi } from "./httpClient";
 import type {
   AudioInput,
   ExpenseCatalog,
@@ -40,11 +42,9 @@ interface InteractionResponse {
 const GEMINI_INTERACTIONS_URL =
   "https://generativelanguage.googleapis.com/v1beta/interactions";
 
-const MIME_TYPE_ALIASES: Record<string, string> = {
-  "audio/x-m4a": "audio/m4a",
-  "audio/mp4": "audio/m4a",
-  "audio/x-wav": "audio/wav",
-};
+// Gemini's inline request cap is 20 MB; base64 inflates audio by ~4/3, so keep
+// the raw audio comfortably below that limit.
+const MAX_DOWNLOADED_AUDIO_BYTES = 14 * 1024 * 1024;
 
 /*
 Extracts the expense in a single multimodal call through the Gemini
@@ -54,6 +54,7 @@ response is constrained to a JSON Schema built from the user's catalog.
 export class GeminiExpenseExtractionService
   implements ExpenseExtractionService
 {
+  readonly maxAudioBytes = MAX_DOWNLOADED_AUDIO_BYTES;
   private readonly logger = createLogger(GeminiExpenseExtractionService.name);
 
   constructor(private readonly options: GeminiExpenseExtractionServiceOptions) {
@@ -66,8 +67,6 @@ export class GeminiExpenseExtractionService
     audio: AudioInput,
     catalog: ExpenseCatalog,
   ): Promise<ExtractedExpense> {
-    validateExpenseCatalog(catalog);
-
     const response = await this.createInteraction(audio, catalog);
     const content = this.extractOutputText(response);
 
@@ -90,99 +89,102 @@ export class GeminiExpenseExtractionService
     audio: AudioInput,
     catalog: ExpenseCatalog,
   ): Promise<InteractionResponse> {
-    const response = await fetch(GEMINI_INTERACTIONS_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": this.options.apiKey,
+    const response = await fetchAi(
+      GEMINI_INTERACTIONS_URL,
+      {
+        provider: "Gemini",
+        timeoutMs: this.options.timeoutMs,
+        logger: this.logger,
       },
-      body: JSON.stringify({
-        model: this.options.model,
-        system_instruction: buildExpenseSystemPrompt(catalog, "un audio"),
-        input: [
-          {
-            type: "text",
-            text: "Escucha el audio y extrae los datos del gasto.",
-          },
-          {
-            type: "audio",
-            data: audio.data.toString("base64"),
-            mime_type: this.normalizeAudioMimeType(audio.mimeType),
-          },
-        ],
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: this.buildExpenseSchema(catalog),
+      () => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.options.apiKey,
         },
-        store: false,
+        body: JSON.stringify({
+          model: this.options.model,
+          system_instruction: buildExpenseSystemPrompt(catalog, "un audio"),
+          input: [
+            {
+              type: "text",
+              text: "Escucha el audio y extrae los datos del gasto.",
+            },
+            {
+              type: "audio",
+              data: audio.data.toString("base64"),
+              mime_type: normalizeAudioMimeType(audio.mimeType),
+            },
+          ],
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: this.buildExpenseSchema(catalog),
+          },
+          generation_config: {
+            temperature: 0,
+          },
+          store: false,
+        }),
       }),
-      signal: AbortSignal.timeout(this.options.timeoutMs),
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-
-      this.logger.error("Gemini request failed", {
-        status: response.status,
-        errorBody,
-      });
-
-      throw new Error(`Gemini request failed with status ${response.status}`);
-    }
+    );
 
     return (await response.json()) as InteractionResponse;
   }
 
   private buildExpenseSchema(catalog: ExpenseCatalog): Record<string, unknown> {
-    const paymentMethods = uniqueValues([
-      ...catalog.paymentMethods,
-      UNSPECIFIED_VALUE,
-    ]);
-    const categories = uniqueValues([
-      ...catalog.categories.map((category) => category.name),
-      UNSPECIFIED_VALUE,
-    ]);
-    const subcategories = uniqueValues([
-      ...catalog.categories.flatMap((category) => category.subcategories),
-      UNSPECIFIED_VALUE,
-    ]);
+    const descriptions = buildExpenseFieldDescriptions();
+    const paymentMethods = [
+      ...new Set([...catalog.paymentMethods, UNSPECIFIED_VALUE]),
+    ];
+    const categories = [
+      ...new Set([
+        ...catalog.categories.map((category) => category.name),
+        UNSPECIFIED_VALUE,
+      ]),
+    ];
+    const subcategories = [
+      ...new Set([
+        ...catalog.categories.flatMap((category) => category.subcategories),
+        UNSPECIFIED_VALUE,
+      ]),
+    ];
 
     return {
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "Descripcion corta del gasto.",
+          description: descriptions.name,
         },
         amount: {
           type: "number",
-          description:
-            "Monto positivo, sin separadores de miles ni simbolos de moneda.",
+          description: descriptions.amount,
         },
         currency: {
           type: "string",
           enum: SUPPORTED_CURRENCIES,
-          description: 'Moneda del gasto. Si no se menciona, usa "ARS".',
+          description: descriptions.currency,
         },
         paymentMethodName: {
           type: "string",
           enum: paymentMethods,
-          description: `Medio de pago exacto de la lista disponible, o "${UNSPECIFIED_VALUE}" si no se menciona.`,
+          description: descriptions.paymentMethodName,
         },
         categoryName: {
           type: "string",
           enum: categories,
-          description: `Categoria exacta de la lista disponible, o "${UNSPECIFIED_VALUE}" si no se puede determinar.`,
+          description: descriptions.categoryName,
         },
         subcategoryName: {
           type: "string",
           enum: subcategories,
-          description: `Subcategoria exacta de la categoria elegida, o "${UNSPECIFIED_VALUE}" si no aplica.`,
+          description: descriptions.subcategoryName,
         },
         date: {
           type: "string",
-          description: `Fecha del gasto en formato YYYY-MM-DD. La fecha de hoy es ${formatDate(new Date())}. Si no se menciona, usa la fecha de hoy.`,
+          format: "date",
+          description: descriptions.date,
         },
       },
       required: [
@@ -198,6 +200,8 @@ export class GeminiExpenseExtractionService
   }
 
   private extractOutputText(response: InteractionResponse): string | undefined {
+    // Some SDKs expose a convenience output_text field; raw REST responses
+    // carry the text in the last model_output step.
     if (typeof response.output_text === "string") {
       const outputText = response.output_text.trim();
 
@@ -230,14 +234,4 @@ export class GeminiExpenseExtractionService
 
     return undefined;
   }
-
-  private normalizeAudioMimeType(mimeType: string): string {
-    const normalized = mimeType.split(";")[0].trim().toLowerCase();
-
-    return MIME_TYPE_ALIASES[normalized] ?? normalized;
-  }
-}
-
-function uniqueValues(values: string[]): string[] {
-  return [...new Set(values)];
 }

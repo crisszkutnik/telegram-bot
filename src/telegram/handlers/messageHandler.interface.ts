@@ -71,7 +71,7 @@ export function describeMessage(ctx: MessageContext): string {
 }
 
 export interface ResponseOptions {
-  isMarkdown?: boolean;
+  isMarkdownV2?: boolean;
   replyToMessage?: number;
 }
 

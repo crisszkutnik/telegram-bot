@@ -17,9 +17,23 @@ export interface RawExtraction {
   date?: unknown;
 }
 
-export const SUPPORTED_CURRENCIES = ["ARS", "USD"];
+export const SUPPORTED_CURRENCIES: string[] = ["ARS", "USD"];
 export const UNSPECIFIED_VALUE = "Unspecified";
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function buildExpenseFieldDescriptions() {
+  const today = formatDate(new Date());
+
+  return {
+    name: "Descripcion corta del gasto.",
+    amount: "Numero positivo, sin separadores de miles ni simbolos de moneda.",
+    currency: 'Moneda del gasto ("ARS" o "USD"). Si no se menciona, usa "ARS".',
+    paymentMethodName: `Debe ser exactamente uno de los medios de pago disponibles, o "${UNSPECIFIED_VALUE}" si no se menciona. Nunca inventes uno.`,
+    categoryName: `Debe ser exactamente una de las categorias disponibles, o "${UNSPECIFIED_VALUE}" si no se puede determinar. Nunca inventes una.`,
+    subcategoryName: `Debe ser exactamente una subcategoria de la categoria elegida, o "${UNSPECIFIED_VALUE}" si no aplica.`,
+    date: `Fecha del gasto en formato YYYY-MM-DD. La fecha de hoy es ${today}. Si no se menciona, usa la fecha de hoy.`,
+  };
+}
 
 export function validateExpenseCatalog(catalog: ExpenseCatalog) {
   if (catalog.paymentMethods.length === 0) {
@@ -43,19 +57,20 @@ export function buildExpenseSystemPrompt(
   const categories = catalog.categories
     .map((category) => formatCategory(category))
     .join("\n");
+  const descriptions = buildExpenseFieldDescriptions();
 
   return [
     `Sos un asistente que registra gastos personales a partir de ${inputDescription}.`,
     "Extrae los datos del gasto y devolve exclusivamente un objeto JSON con las claves: name, amount, currency, paymentMethodName, categoryName, subcategoryName, date.",
     "",
     "Reglas:",
-    '- "name": descripcion corta del gasto.',
-    '- "amount": numero positivo, sin separadores de miles ni simbolos de moneda.',
-    '- "currency": "ARS" o "USD". Si no se menciona, usa "ARS".',
-    `- "paymentMethodName": debe ser exactamente uno de los medios de pago disponibles, o "${UNSPECIFIED_VALUE}" si no se menciona. Nunca inventes uno.`,
-    `- "categoryName": debe ser exactamente una de las categorias disponibles, o "${UNSPECIFIED_VALUE}" si no se puede determinar. Nunca inventes una.`,
-    `- "subcategoryName": debe ser exactamente una subcategoria de la categoria elegida, o "${UNSPECIFIED_VALUE}" si no aplica.`,
-    `- "date": fecha en formato YYYY-MM-DD. La fecha de hoy es ${formatDate(new Date())}. Si no se menciona, usa la fecha de hoy.`,
+    `- "name": ${descriptions.name}`,
+    `- "amount": ${descriptions.amount}`,
+    `- "currency": ${descriptions.currency}`,
+    `- "paymentMethodName": ${descriptions.paymentMethodName}`,
+    `- "categoryName": ${descriptions.categoryName}`,
+    `- "subcategoryName": ${descriptions.subcategoryName}`,
+    `- "date": ${descriptions.date}`,
     "",
     `Medios de pago disponibles: ${paymentMethods}`,
     "",
@@ -90,7 +105,9 @@ export function parseExtractionJson(
 
     return parsed as RawExtraction;
   } catch {
-    logger.error("Failed to parse AI extraction", { content });
+    logger.error("Failed to parse AI extraction", {
+      contentLength: content.length,
+    });
 
     throw new UserError(
       "No pude entender el audio. Por favor vuelve a intentar",
@@ -161,7 +178,15 @@ function parseAmount(value: unknown): number {
     );
   }
 
-  return amount;
+  const roundedAmount = Math.round(amount * 100) / 100;
+
+  if (roundedAmount <= 0) {
+    throw new UserError(
+      "El monto del gasto en el audio es demasiado chico. Por favor vuelve a intentar",
+    );
+  }
+
+  return roundedAmount;
 }
 
 function parseCurrency(value: unknown): string {
@@ -227,7 +252,7 @@ function normalizeDate(value: string): string {
       date.getUTCDate() === Number(day);
 
     if (isSameDate) {
-      return value;
+      return ensureNotFuture(value);
     }
   }
 
@@ -237,7 +262,15 @@ function normalizeDate(value: string): string {
     throw new UserError(`La fecha "${value}" no es una fecha valida`);
   }
 
-  return formatDate(parsedDate);
+  return ensureNotFuture(formatDate(parsedDate));
+}
+
+function ensureNotFuture(formattedDate: string): string {
+  if (formattedDate > formatDate(new Date())) {
+    throw new UserError(`La fecha "${formattedDate}" no puede ser futura`);
+  }
+
+  return formattedDate;
 }
 
 function matchCatalogOption(

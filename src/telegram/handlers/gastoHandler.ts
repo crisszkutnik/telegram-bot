@@ -104,10 +104,10 @@ export class GastoHandler implements MessageHandler {
       );
     }
 
-    const expenseRequest = {
+    const expenseRequest: NewExpenseRequest = {
       userId,
       expenseInfo,
-    } as NewExpenseRequest;
+    };
 
     await this.grpcService.addExpense(expenseRequest);
 
@@ -116,7 +116,7 @@ export class GastoHandler implements MessageHandler {
     return {
       message,
       options: {
-        isMarkdown: true,
+        isMarkdownV2: true,
         replyToMessage: ctx.message.message_id,
       },
     };
@@ -160,7 +160,7 @@ export class GastoHandler implements MessageHandler {
       categoryName,
       subcategoryName,
       date: formattedDate,
-    } as ExpenseInfo;
+    };
   }
 
   private getSubcategory(

@@ -51,9 +51,10 @@ export class PostgresService {
 
   async getExpenseCatalog(userId: string): Promise<ExpenseCatalog> {
     const [paymentMethodRows, categoryRows] = await Promise.all([
-      this
-        .sql`SELECT name FROM public.payment_method WHERE user_id = ${userId} ORDER BY name`,
-      this.sql`
+      this.sql<
+        { name: string }[]
+      >`SELECT name FROM public.payment_method WHERE user_id = ${userId} ORDER BY name`,
+      this.sql<{ category_name: string; subcategory_name: string | null }[]>`
         SELECT c.name AS category_name, s.name AS subcategory_name
         FROM public.category c
         LEFT JOIN public.subcategory s ON s.category_id = c.id
@@ -64,10 +65,7 @@ export class PostgresService {
 
     const categories = new Map<string, string[]>();
 
-    for (const row of categoryRows as unknown as {
-      category_name: string;
-      subcategory_name: string | null;
-    }[]) {
+    for (const row of categoryRows) {
       const subcategories = categories.get(row.category_name) ?? [];
 
       if (row.subcategory_name !== null) {
@@ -78,9 +76,7 @@ export class PostgresService {
     }
 
     return {
-      paymentMethods: (paymentMethodRows as unknown as { name: string }[]).map(
-        (row) => row.name,
-      ),
+      paymentMethods: paymentMethodRows.map((row) => row.name),
       categories: [...categories].map(([name, subcategories]) => ({
         name,
         subcategories,

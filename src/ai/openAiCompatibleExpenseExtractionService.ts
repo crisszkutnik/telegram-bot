@@ -4,9 +4,9 @@ import {
   type RawExtraction,
   buildExpenseSystemPrompt,
   parseExtractionJson,
-  validateExpenseCatalog,
   validateExtractedExpense,
 } from "./extraction";
+import { fetchAi } from "./httpClient";
 import type {
   AudioInput,
   ExpenseCatalog,
@@ -34,6 +34,9 @@ interface ChatCompletionResponse {
   }[];
 }
 
+// OpenAI audio transcription accepts files up to 25 MB.
+const MAX_DOWNLOADED_AUDIO_BYTES = 24 * 1024 * 1024;
+
 /*
 Transcribes the audio and extracts the expense with an OpenAI-compatible
 provider. Any provider exposing the /audio/transcriptions and /chat/completions
@@ -42,6 +45,7 @@ endpoints works; swapping models or providers is a matter of configuration.
 export class OpenAiCompatibleExpenseExtractionService
   implements ExpenseExtractionService
 {
+  readonly maxAudioBytes = MAX_DOWNLOADED_AUDIO_BYTES;
   private readonly logger = createLogger(
     OpenAiCompatibleExpenseExtractionService.name,
   );
@@ -57,10 +61,8 @@ export class OpenAiCompatibleExpenseExtractionService
     audio: AudioInput,
     catalog: ExpenseCatalog,
   ): Promise<ExtractedExpense> {
-    validateExpenseCatalog(catalog);
-
     const transcript = await this.transcribe(audio);
-    this.logger.info("Audio transcribed", { transcript });
+    this.logger.info("Audio transcribed", { characters: transcript.length });
 
     const rawExtraction = await this.requestExtraction(transcript, catalog);
 
@@ -68,18 +70,20 @@ export class OpenAiCompatibleExpenseExtractionService
   }
 
   private async transcribe(audio: AudioInput): Promise<string> {
-    const formData = new FormData();
-    formData.append("model", this.options.transcriptionModel);
-    formData.append("language", "es");
-    formData.append(
-      "file",
-      new Blob([new Uint8Array(audio.data)], { type: audio.mimeType }),
-      audio.fileName,
-    );
-
     const response = (await this.post(
       "/audio/transcriptions",
-      formData,
+      () => {
+        const formData = new FormData();
+        formData.append("model", this.options.transcriptionModel);
+        formData.append("language", "es");
+        formData.append(
+          "file",
+          new Blob([new Uint8Array(audio.data)], { type: audio.mimeType }),
+          audio.fileName,
+        );
+        return formData;
+      },
+      {},
     )) as TranscriptionResponse;
 
     if (typeof response.text !== "string" || response.text.trim() === "") {
@@ -97,21 +101,22 @@ export class OpenAiCompatibleExpenseExtractionService
   ): Promise<RawExtraction> {
     const response = (await this.post(
       "/chat/completions",
-      JSON.stringify({
-        model: this.options.extractionModel,
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content: buildExpenseSystemPrompt(
-              catalog,
-              "la transcripcion de un audio",
-            ),
-          },
-          { role: "user", content: transcript },
-        ],
-      }),
+      () =>
+        JSON.stringify({
+          model: this.options.extractionModel,
+          temperature: 0,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: buildExpenseSystemPrompt(
+                catalog,
+                "la transcripcion de un audio",
+              ),
+            },
+            { role: "user", content: transcript },
+          ],
+        }),
       { "Content-Type": "application/json" },
     )) as ChatCompletionResponse;
 
@@ -128,34 +133,27 @@ export class OpenAiCompatibleExpenseExtractionService
 
   private async post(
     path: string,
-    body: BodyInit,
-    headers: Record<string, string> = {},
+    createBody: () => BodyInit,
+    headers: Record<string, string>,
   ): Promise<unknown> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: "POST",
-      headers: {
-        ...(this.options.apiKey !== ""
-          ? { Authorization: `Bearer ${this.options.apiKey}` }
-          : {}),
-        ...headers,
+    const response = await fetchAi(
+      `${this.baseUrl}${path}`,
+      {
+        provider: "OpenAI-compatible",
+        timeoutMs: this.options.timeoutMs,
+        logger: this.logger,
       },
-      body,
-      signal: AbortSignal.timeout(this.options.timeoutMs),
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-
-      this.logger.error("AI provider request failed", {
-        path,
-        status: response.status,
-        errorBody,
-      });
-
-      throw new Error(
-        `AI provider request to ${path} failed with status ${response.status}`,
-      );
-    }
+      () => ({
+        method: "POST",
+        headers: {
+          ...(this.options.apiKey !== ""
+            ? { Authorization: `Bearer ${this.options.apiKey}` }
+            : {}),
+          ...headers,
+        },
+        body: createBody(),
+      }),
+    );
 
     return await response.json();
   }
