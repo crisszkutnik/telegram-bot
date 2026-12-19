@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { isAutomatedExpensePrompt } = require("../dist/notifications");
+const {
+  buildAutomatedExpensePrompt,
+  isAutomatedExpensePrompt,
+} = require("../dist/notifications");
 const {
   buildExpenseSummary,
 } = require("../dist/telegram/handlers/expenseSummary");
@@ -26,11 +29,35 @@ test("buildExpenseSummary escapes values while preserving formatting", () => {
     date: "2026-12-18",
   });
 
-  assert.match(summary, /- \*__Nombre:__\* Cafe\\_Bar/);
-  assert.match(summary, /- \*__Metodo de pago:__\* VISA \\\(Galicia\\\)/);
-  assert.match(summary, /- \*__Monto:__\* 1234\\.5/);
-  assert.match(summary, /- \*__Subcategoria:__\* Cafes \\- Bares/);
-  assert.match(summary, /- \*__Fecha:__\* 2026\\-12\\-18/);
+  assert.match(summary, /\\- \*__Nombre:__\* Cafe\\_Bar/);
+  assert.match(summary, /\\- \*__Metodo de pago:__\* VISA \\\(Galicia\\\)/);
+  assert.match(summary, /\\- \*__Moneda:__\* ARS/);
+  assert.match(summary, /\\- \*__Monto:__\* 1234\\.5/);
+  assert.match(summary, /\\- \*__Subcategoria:__\* Cafes \\- Bares/);
+  assert.match(summary, /\\- \*__Fecha:__\* 2026\\-12\\-18/);
+  assert.equal((summary.match(/(?<!\\)\- /g) || []).length, 0);
+});
+
+test("buildAutomatedExpensePrompt escapes MarkdownV2 markers and values", () => {
+  const prompt = buildAutomatedExpensePrompt({
+    app: "Banco Galicia",
+    vendor: "Cafe_Bar",
+    paymentMethod: "VISA (Galicia)",
+    amount: 1234.5,
+    date: "2026-12-18",
+  });
+
+  assert.ok(
+    prompt.startsWith(
+      "Detectamos el siguiente gasto en la aplicacion *Banco Galicia*",
+    ),
+  );
+  assert.match(prompt, /\\- \*__Nombre:__\* Cafe\\_Bar/);
+  assert.match(prompt, /\\- \*__Metodo de pago:__\* VISA \\\(Galicia\\\)/);
+  assert.match(prompt, /\\- \*__Moneda:__\* ARS/);
+  assert.match(prompt, /\\- \*__Monto:__\* 1234\\.5/);
+  assert.match(prompt, /\\- \*__Fecha:__\* 2026\\-12\\-18/);
+  assert.equal((prompt.match(/(?<!\\)\- /g) || []).length, 0);
 });
 
 test("serializeError preserves debugging fields from Error objects", () => {

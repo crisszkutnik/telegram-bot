@@ -7,12 +7,12 @@ export function buildExpenseSummary(
 ): string {
   return `${escapeMarkdownV2(title)}
       
-      - *__Nombre:__* ${escapeMarkdownV2(expenseInfo.name)}
-      - *__Metodo de pago:__* ${escapeMarkdownV2(expenseInfo.paymentMethodName)}
-      - *__Moneda:__* ${escapeMarkdownV2(expenseInfo.currency)}
-      - *__Monto:__* ${escapeMarkdownV2(expenseInfo.amount)}
-      - *__Categoria:__* ${escapeMarkdownV2(expenseInfo.categoryName)}
-      - *__Subcategoria:__* ${escapeMarkdownV2(expenseInfo.subcategoryName)}
-      - *__Fecha:__* ${escapeMarkdownV2(expenseInfo.date)}
+      \\- *__Nombre:__* ${escapeMarkdownV2(expenseInfo.name)}
+      \\- *__Metodo de pago:__* ${escapeMarkdownV2(expenseInfo.paymentMethodName)}
+      \\- *__Moneda:__* ${escapeMarkdownV2(expenseInfo.currency)}
+      \\- *__Monto:__* ${escapeMarkdownV2(expenseInfo.amount)}
+      \\- *__Categoria:__* ${escapeMarkdownV2(expenseInfo.categoryName)}
+      \\- *__Subcategoria:__* ${escapeMarkdownV2(expenseInfo.subcategoryName)}
+      \\- *__Fecha:__* ${escapeMarkdownV2(expenseInfo.date)}
       `;
 }

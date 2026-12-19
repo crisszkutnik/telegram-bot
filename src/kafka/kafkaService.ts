@@ -8,15 +8,10 @@ import {
   KAFKA_CLIENT_ID,
   KAFKA_CONSUMER_GROUP_ID,
 } from "../config";
-import { AUTOMATED_EXPENSE_PROMPT_PREFIX } from "../notifications";
+import { buildAutomatedExpensePrompt } from "../notifications";
 import type { PostgresService } from "../postgres/postgresService";
 import type { TelegramService } from "../telegram/telegramService";
-import {
-  createLogger,
-  escapeMarkdownV2,
-  formatDate,
-  serializeError,
-} from "../utils";
+import { createLogger, formatDate, serializeError } from "../utils";
 
 interface NewExpenseMessage {
   userId: string;
@@ -126,15 +121,13 @@ export class KafkaService {
     const date = new Date(notificationInfo.strTimestamptz);
     const formattedDate = formatDate(date);
 
-    const msg = [
-      `${AUTOMATED_EXPENSE_PROMPT_PREFIX} *${escapeMarkdownV2(notificationInfo.app)}*`,
-      "",
-      `- *__Nombre:__* ${escapeMarkdownV2(notificationInfo.vendor)}`,
-      `- *__Metodo de pago:__* ${escapeMarkdownV2(notificationInfo.paymentMethod)}`,
-      "- *__Moneda:__* ARS",
-      `- *__Monto:__* ${escapeMarkdownV2(notificationInfo.amount)}`,
-      `- *__Fecha:__* ${escapeMarkdownV2(formattedDate)}`,
-    ].join("\n");
+    const msg = buildAutomatedExpensePrompt({
+      app: notificationInfo.app,
+      vendor: notificationInfo.vendor,
+      paymentMethod: notificationInfo.paymentMethod,
+      amount: notificationInfo.amount,
+      date: formattedDate,
+    });
 
     const finalMsg = await this.telegramService.sendMessage(
       telegramUserId,

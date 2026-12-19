@@ -47,31 +47,47 @@ export class MessageHandlerService {
       handler: handlerName,
     });
 
+    let response: Awaited<ReturnType<MessageHandler["handle"]>>;
+
     try {
-      const response = await handler.handle(ctx, chatStatus);
-
-      const chatId = ctx.message.chat.id;
-
-      const isAdvancedResponse = typeof response !== "string";
-
-      const message = isAdvancedResponse ? response.message : response;
-      const options = isAdvancedResponse ? response.options || {} : {};
-
-      await this.telegramService.sendMessage(chatId, message, options);
-
-      if (isAdvancedResponse) {
-        await this.runPostMessageHandler(ctx, response, handlerName);
-      }
-
-      this.logger.info("Message handled successfully", {
-        correlationId: ctx.correlationId,
-        chatId,
-        handler: handlerName,
-        durationMs: Date.now() - startedAt,
-      });
+      response = await handler.handle(ctx, chatStatus);
     } catch (error: unknown) {
       await this.handleError(ctx, handlerName, error, startedAt);
+      return;
     }
+
+    const chatId = ctx.message.chat.id;
+    const advancedResponse =
+      typeof response === "string" ? undefined : response;
+    const message = typeof response === "string" ? response : response.message;
+    const options =
+      typeof response === "string" ? {} : (response.options ?? {});
+
+    try {
+      await this.telegramService.sendMessage(chatId, message, options);
+    } catch (error: unknown) {
+      this.logger.error("Failed to send handler response to Telegram", {
+        handler: handlerName,
+        correlationId: ctx.correlationId,
+        chatId,
+        durationMs: Date.now() - startedAt,
+        handlerSucceeded: true,
+        originalMessage: describeMessage(ctx),
+        error: serializeError(error),
+      });
+      return;
+    }
+
+    if (advancedResponse) {
+      await this.runPostMessageHandler(ctx, advancedResponse, handlerName);
+    }
+
+    this.logger.info("Message handled successfully", {
+      correlationId: ctx.correlationId,
+      chatId,
+      handler: handlerName,
+      durationMs: Date.now() - startedAt,
+    });
   }
 
   private async runPostMessageHandler(
