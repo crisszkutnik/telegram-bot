@@ -27,4 +27,10 @@ test("TemporaryAudioStore saves, reads, removes and cleans up files", async () =
   const orphanPath = await store.save(Buffer.from("orphan"), "ogg");
   await store.cleanup();
   await assert.rejects(store.read(orphanPath));
+
+  // Cleanup must not remove the directory itself: in Kubernetes it is the
+  // emptyDir mount point, and removing it fails with EBUSY.
+  const afterCleanupPath = await store.save(Buffer.from("after"), "ogg");
+  assert.deepEqual(await store.read(afterCleanupPath), Buffer.from("after"));
+  await store.remove(afterCleanupPath);
 });

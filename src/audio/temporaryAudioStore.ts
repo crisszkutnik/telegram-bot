@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -30,8 +30,35 @@ export class TemporaryAudioStore {
   }
 
   // Removes files left behind by a previous pod/process (for example after a
-  // crash before the `finally` cleanup ran).
+  // crash before the `finally` cleanup ran). The directory itself must stay in
+  // place because in Kubernetes it is the mount point of an `emptyDir` volume,
+  // and removing a mount point fails with EBUSY.
   async cleanup(): Promise<void> {
-    await rm(this.directory, { recursive: true, force: true });
+    let entries: string[];
+
+    try {
+      entries = await readdir(this.directory);
+    } catch (error: unknown) {
+      if (isMissingDirectoryError(error)) {
+        return;
+      }
+
+      throw error;
+    }
+
+    await Promise.all(
+      entries.map((entry) =>
+        rm(join(this.directory, entry), { recursive: true, force: true }),
+      ),
+    );
   }
+}
+
+function isMissingDirectoryError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
 }
