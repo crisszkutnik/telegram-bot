@@ -79,7 +79,8 @@ export class GrpcError extends Error {
 
 export class GrpcService {
   private readonly logger = createLogger(GrpcService.name);
-  client: ExpensesClient;
+  private readonly protoDescriptor: ProtoGrpcType;
+
   constructor() {
     const packageDefinition = loadSync(PROTO_PATH, {
       keepCase: true,
@@ -89,41 +90,37 @@ export class GrpcService {
       oneofs: true,
     });
 
-    const protoDescriptor = loadPackageDefinition(
+    this.protoDescriptor = loadPackageDefinition(
       packageDefinition,
     ) as unknown as ProtoGrpcType;
-
-    this.client = new protoDescriptor.proto.Expenses(
-      EXPENSES_API_URL,
-      credentials.createInsecure(),
-    );
   }
 
   init(): Promise<void> {
     return new Promise<void>((resolve) => {
+      const client = this.createClient();
+
       this.logger.info("Waiting for GRPC client to be ready", {
         target: EXPENSES_API_URL,
         timeoutMs: GRPC_WAIT_FOR_READY_TIMEOUT,
       });
-      this.client.waitForReady(
-        Date.now() + GRPC_WAIT_FOR_READY_TIMEOUT,
-        (err) => {
-          if (!err) {
-            this.logger.info("GRPC client is ready", {
-              target: EXPENSES_API_URL,
-            });
-            resolve();
-            return;
-          }
+      client.waitForReady(Date.now() + GRPC_WAIT_FOR_READY_TIMEOUT, (err) => {
+        client.close();
 
-          this.logger.error("GRPC client failed to become ready", {
+        if (!err) {
+          this.logger.info("GRPC client is ready", {
             target: EXPENSES_API_URL,
-            timeoutMs: GRPC_WAIT_FOR_READY_TIMEOUT,
-            error: serializeError(err),
           });
-          process.exit(1);
-        },
-      );
+          resolve();
+          return;
+        }
+
+        this.logger.error("GRPC client failed to become ready", {
+          target: EXPENSES_API_URL,
+          timeoutMs: GRPC_WAIT_FOR_READY_TIMEOUT,
+          error: serializeError(err),
+        });
+        process.exit(1);
+      });
     });
   }
 
@@ -143,58 +140,82 @@ export class GrpcService {
     this.logger.info("Calling AddExpense gRPC", logContext);
 
     return new Promise<void>((resolve, reject) => {
-      this.client.AddExpense(finalExpense, (err, response) => {
-        const durationMs = Date.now() - startedAt;
+      // AddExpense is infrequent and non-idempotent. Use a fresh channel per
+      // call so an idle/stale HTTP/2 connection cannot cause ECONNRESET and
+      // never retry automatically, which could duplicate an expense.
+      const client = this.createClient();
 
-        if (err) {
-          this.logger.error("AddExpense gRPC call failed", {
-            ...logContext,
-            durationMs,
-            error: serializeError(err),
-          });
+      const finish = (handler: () => void) => {
+        client.close();
+        handler();
+      };
 
-          if (isUnavailableError(err)) {
-            reject(
-              new UserError(
-                "No pude guardar el gasto porque el servicio de gastos no esta disponible. Por favor intenta nuevamente en unos minutos",
-              ),
-            );
+      try {
+        client.AddExpense(finalExpense, (err, response) => {
+          const durationMs = Date.now() - startedAt;
+
+          if (err) {
+            this.logger.error("AddExpense gRPC call failed", {
+              ...logContext,
+              durationMs,
+              error: serializeError(err),
+            });
+
+            if (isUnavailableError(err)) {
+              finish(() =>
+                reject(
+                  new UserError(
+                    "No pude guardar el gasto porque el servicio de gastos no esta disponible. Por favor intenta nuevamente en unos minutos",
+                  ),
+                ),
+              );
+              return;
+            }
+
+            finish(() => reject(err));
             return;
           }
 
-          reject(err);
-          return;
-        }
+          if (!response) {
+            this.logger.error("AddExpense gRPC returned no response", {
+              ...logContext,
+              durationMs,
+            });
+            finish(() => reject(new Error("Fatal error. No response")));
+            return;
+          }
 
-        if (!response) {
-          this.logger.error("AddExpense gRPC returned no response", {
+          const { code, message } = response as ExpenseReply;
+
+          if (code !== ResponseCode.Success) {
+            this.logger.warn("AddExpense rejected by service", {
+              ...logContext,
+              durationMs,
+              responseCode: code,
+              responseMessage: message,
+            });
+            finish(() => reject(GrpcError.fromResponse(response, expense)));
+            return;
+          }
+
+          this.logger.info("AddExpense succeeded", {
             ...logContext,
             durationMs,
           });
-          reject(new Error("Fatal error. No response"));
-          return;
-        }
-
-        const { code, message } = response as ExpenseReply;
-
-        if (code !== ResponseCode.Success) {
-          this.logger.warn("AddExpense rejected by service", {
-            ...logContext,
-            durationMs,
-            responseCode: code,
-            responseMessage: message,
-          });
-          reject(GrpcError.fromResponse(response, expense));
-          return;
-        }
-
-        this.logger.info("AddExpense succeeded", {
-          ...logContext,
-          durationMs,
+          finish(resolve);
         });
-        resolve();
-      });
+      } catch (error: unknown) {
+        client.close();
+        reject(error);
+      }
     });
+  }
+
+  private createClient(): ExpensesClient {
+    return new this.protoDescriptor.proto.Expenses(
+      EXPENSES_API_URL,
+      credentials.createInsecure(),
+    );
   }
 
   private trimRequestInfo(newExpense: NewExpenseRequest): NewExpenseRequest {
