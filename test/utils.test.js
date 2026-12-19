@@ -4,7 +4,7 @@ const { isAutomatedExpensePrompt } = require("../dist/notifications");
 const {
   buildExpenseSummary,
 } = require("../dist/telegram/handlers/expenseSummary");
-const { escapeMarkdownV2 } = require("../dist/utils");
+const { escapeMarkdownV2, serializeError } = require("../dist/utils");
 
 test("escapeMarkdownV2 escapes all Telegram MarkdownV2 special characters", () => {
   assert.equal(
@@ -31,6 +31,26 @@ test("buildExpenseSummary escapes values while preserving formatting", () => {
   assert.match(summary, /- \*__Monto:__\* 1234\\.5/);
   assert.match(summary, /- \*__Subcategoria:__\* Cafes \\- Bares/);
   assert.match(summary, /- \*__Fecha:__\* 2026\\-12\\-18/);
+});
+
+test("serializeError preserves debugging fields from Error objects", () => {
+  const error = Object.assign(new Error("connection reset"), {
+    code: 14,
+    details: "read ECONNRESET",
+    metadata: { key: "value" },
+  });
+
+  const serialized = serializeError(error);
+
+  assert.equal(serialized.name, "Error");
+  assert.equal(serialized.message, "connection reset");
+  assert.equal(serialized.code, 14);
+  assert.equal(serialized.details, "read ECONNRESET");
+  assert.deepEqual(serialized.metadata, { key: "value" });
+  assert.equal(typeof serialized.stack, "string");
+  assert.deepEqual(serializeError("plain failure"), {
+    message: "plain failure",
+  });
 });
 
 test("isAutomatedExpensePrompt matches only messages starting with the prompt", () => {

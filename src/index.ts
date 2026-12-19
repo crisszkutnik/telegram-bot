@@ -9,6 +9,9 @@ import { CancelHandler } from "./telegram/handlers/cancelHandler";
 import { DefaultHandler } from "./telegram/handlers/defaultHandler";
 import { GastoHandler } from "./telegram/handlers/gastoHandler";
 import { TelegramService } from "./telegram/telegramService";
+import { createLogger, serializeError } from "./utils";
+
+const logger = createLogger("Index");
 
 async function main() {
   const grpcService = new GrpcService();
@@ -42,6 +45,8 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  console.error(error);
+  logger.error("Application startup or runtime failed", {
+    error: serializeError(error),
+  });
   process.exit(1);
 });

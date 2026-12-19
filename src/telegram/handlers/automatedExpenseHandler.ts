@@ -118,7 +118,10 @@ export class AutomatedExpenseHandler implements MessageHandler {
       expenseInfo,
     };
 
-    await this.grpcService.addExpense(expenseRequest);
+    await this.grpcService.addExpense(expenseRequest, {
+      correlationId: ctx.correlationId,
+      source: AutomatedExpenseHandler.name,
+    });
 
     const message = buildExpenseSummary(
       expenseInfo,

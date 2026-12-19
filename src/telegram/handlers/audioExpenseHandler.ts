@@ -9,6 +9,7 @@ import { isAutomatedExpensePrompt } from "../../notifications";
 import type { PostgresService } from "../../postgres/postgresService";
 import type { ExpenseInfo } from "../../proto/proto/ExpenseInfo";
 import type { NewExpenseRequest } from "../../proto/proto/NewExpenseRequest";
+import { createLogger, serializeError } from "../../utils";
 import type { ActiveChatInfo } from "../messageHandlerService";
 import { buildExpenseSummary } from "./expenseSummary";
 import {
@@ -22,6 +23,8 @@ import {
 const TYPING_ACTION_INTERVAL_MS = 4000;
 
 export class AudioExpenseHandler implements MessageHandler {
+  private readonly logger = createLogger(AudioExpenseHandler.name);
+
   constructor(
     private readonly grpcService: GrpcService,
     private readonly postgresService: PostgresService,
@@ -44,17 +47,31 @@ export class AudioExpenseHandler implements MessageHandler {
       throw new Error("AudioExpenseHandler received a message without audio");
     }
 
-    this.guardAutomatedExpenseReply(ctx);
-
+    const startedAt = Date.now();
     const chatId = ctx.message.chat.id;
-    await ctx.telegram.sendChatAction(chatId, "typing");
-    const typingInterval = setInterval(() => {
-      void ctx.telegram.sendChatAction(chatId, "typing").catch(() => {});
-    }, TYPING_ACTION_INTERVAL_MS);
+    const telegramUserId = ctx.message.from.id;
+    let stage = "guard_reply";
+    let userId: string | undefined;
+    let typingInterval: ReturnType<typeof setInterval> | undefined;
+
+    this.logger.info("Processing audio expense", {
+      correlationId: ctx.correlationId,
+      chatId,
+      telegramUserId,
+      messageId: ctx.message.message_id,
+    });
 
     try {
-      const telegramUserId = ctx.message.from.id;
-      const userId =
+      this.guardAutomatedExpenseReply(ctx);
+
+      stage = "send_typing";
+      await ctx.telegram.sendChatAction(chatId, "typing");
+      typingInterval = setInterval(() => {
+        void ctx.telegram.sendChatAction(chatId, "typing").catch(() => {});
+      }, TYPING_ACTION_INTERVAL_MS);
+
+      stage = "resolve_user";
+      userId =
         await this.postgresService.getUserFromTelegramUserId(telegramUserId);
 
       if (userId === undefined) {
@@ -63,6 +80,7 @@ export class AudioExpenseHandler implements MessageHandler {
         );
       }
 
+      stage = "resolve_audio_format";
       const audioFile = isVoiceMessage(ctx)
         ? {
             fileId: ctx.message.voice.file_id,
@@ -92,17 +110,32 @@ export class AudioExpenseHandler implements MessageHandler {
         throw new UserError(this.buildAudioTooLargeMessage(maxAudioBytes));
       }
 
+      stage = "download_audio_and_catalog";
+      const downloadStartedAt = Date.now();
       const [downloadedAudio, catalog] = await Promise.all([
         downloadTelegramAudio(ctx.telegram, audioFile.fileId, audioFormat),
         this.postgresService.getExpenseCatalog(userId),
       ]);
 
+      this.logger.info("Audio downloaded and catalog loaded", {
+        correlationId: ctx.correlationId,
+        chatId,
+        userId,
+        bytes: downloadedAudio.data.byteLength,
+        mimeType: downloadedAudio.mimeType,
+        paymentMethods: catalog.paymentMethods.length,
+        categories: catalog.categories.length,
+        durationMs: Date.now() - downloadStartedAt,
+      });
+
       if (downloadedAudio.data.byteLength > maxAudioBytes) {
         throw new UserError(this.buildAudioTooLargeMessage(maxAudioBytes));
       }
 
+      stage = "validate_catalog";
       validateExpenseCatalog(catalog);
 
+      stage = "save_temp_audio";
       const audioPath = await this.temporaryAudioStore.save(
         downloadedAudio.data,
         downloadedAudio.extension,
@@ -111,6 +144,8 @@ export class AudioExpenseHandler implements MessageHandler {
       let expenseInfo: ExpenseInfo;
 
       try {
+        stage = "extract_expense";
+        const extractionStartedAt = Date.now();
         const extractedExpense =
           await this.expenseExtractionService.extractExpense(
             {
@@ -121,17 +156,45 @@ export class AudioExpenseHandler implements MessageHandler {
             catalog,
           );
 
+        this.logger.info("Audio expense extracted", {
+          correlationId: ctx.correlationId,
+          chatId,
+          userId,
+          provider: this.expenseExtractionService.constructor.name,
+          durationMs: Date.now() - extractionStartedAt,
+        });
+
         expenseInfo = { ...extractedExpense };
       } finally {
-        await this.temporaryAudioStore.remove(audioPath);
+        try {
+          await this.temporaryAudioStore.remove(audioPath);
+        } catch (cleanupError: unknown) {
+          this.logger.warn("Failed to remove temporary audio file", {
+            correlationId: ctx.correlationId,
+            chatId,
+            audioPath,
+            error: serializeError(cleanupError),
+          });
+        }
       }
 
+      stage = "add_expense_grpc";
       const expenseRequest: NewExpenseRequest = {
         userId,
         expenseInfo,
       };
 
-      await this.grpcService.addExpense(expenseRequest);
+      await this.grpcService.addExpense(expenseRequest, {
+        correlationId: ctx.correlationId,
+        source: AudioExpenseHandler.name,
+      });
+
+      this.logger.info("Audio expense saved", {
+        correlationId: ctx.correlationId,
+        chatId,
+        userId,
+        durationMs: Date.now() - startedAt,
+      });
 
       return {
         message: buildExpenseSummary(expenseInfo),
@@ -140,8 +203,21 @@ export class AudioExpenseHandler implements MessageHandler {
           replyToMessage: ctx.message.message_id,
         },
       };
+    } catch (error: unknown) {
+      this.logger.error("Audio expense processing failed", {
+        stage,
+        correlationId: ctx.correlationId,
+        chatId,
+        telegramUserId,
+        userId,
+        durationMs: Date.now() - startedAt,
+        error: serializeError(error),
+      });
+      throw error;
     } finally {
-      clearInterval(typingInterval);
+      if (typingInterval !== undefined) {
+        clearInterval(typingInterval);
+      }
     }
   }
 

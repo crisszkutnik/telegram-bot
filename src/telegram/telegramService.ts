@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Telegraf } from "telegraf";
 import type { ExtraReplyMessage } from "telegraf/typings/telegram-types";
 import { TELEGRAM_BOT_TOKEN } from "../config";
-import { createLogger } from "../utils";
+import { createLogger, serializeError } from "../utils";
 import type { ResponseOptions } from "./handlers/messageHandler.interface";
 import {
   type MessageContext,
@@ -47,7 +47,15 @@ export class TelegramService {
         correlationId: messageContext.correlationId,
       });
 
-      this.messageHandlerService.handleMessage(messageContext);
+      void this.messageHandlerService
+        .handleMessage(messageContext)
+        .catch((error: unknown) => {
+          this.logger.error("Unhandled error while dispatching message", {
+            correlationId: messageContext.correlationId,
+            chatId: messageContext.message.chat.id,
+            error: serializeError(error),
+          });
+        });
     });
   }
 

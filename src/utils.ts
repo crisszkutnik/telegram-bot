@@ -55,6 +55,45 @@ export function escapeMarkdownV2(value: string | number | undefined): string {
   return String(value ?? "").replace(MARKDOWN_V2_SPECIAL_CHARS, "\\$&");
 }
 
+const ERROR_EXTRA_KEYS = [
+  "code",
+  "details",
+  "metadata",
+  "errno",
+  "syscall",
+  "path",
+  "cause",
+] as const;
+
+export function serializeError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) {
+    return { message: String(error) };
+  }
+
+  const serialized: Record<string, unknown> = {
+    name: error.name,
+    message: error.message,
+  };
+
+  if (error.stack !== undefined) {
+    serialized.stack = error.stack;
+  }
+
+  const extraFields = error as Error & Record<string, unknown>;
+
+  for (const key of ERROR_EXTRA_KEYS) {
+    const value = extraFields[key];
+
+    if (value === undefined) {
+      continue;
+    }
+
+    serialized[key] = value instanceof Error ? serializeError(value) : value;
+  }
+
+  return serialized;
+}
+
 export function createLogger(serviceName: string) {
   return winston.createLogger({
     level: "silly",

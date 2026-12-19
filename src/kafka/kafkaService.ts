@@ -11,7 +11,12 @@ import {
 import { AUTOMATED_EXPENSE_PROMPT_PREFIX } from "../notifications";
 import type { PostgresService } from "../postgres/postgresService";
 import type { TelegramService } from "../telegram/telegramService";
-import { createLogger, escapeMarkdownV2, formatDate } from "../utils";
+import {
+  createLogger,
+  escapeMarkdownV2,
+  formatDate,
+  serializeError,
+} from "../utils";
 
 interface NewExpenseMessage {
   userId: string;
@@ -73,7 +78,7 @@ export class KafkaService {
     this.logger.info("Starting Kafka listener");
     await this.consumer.run({
       eachMessage: async (payload) => {
-        const { topic } = payload;
+        const { topic, partition, message } = payload;
         const handler = this.handlers[topic];
 
         if (handler === undefined) {
@@ -83,10 +88,13 @@ export class KafkaService {
 
         try {
           await handler(payload);
-        } catch (e: unknown) {
-          this.logger.error("Fatal error processing event");
-          console.error(e);
-          this.logger.error({ messsage: e });
+        } catch (error: unknown) {
+          this.logger.error("Fatal error processing Kafka event", {
+            topic,
+            partition,
+            offset: message.offset,
+            error: serializeError(error),
+          });
         }
       },
     });

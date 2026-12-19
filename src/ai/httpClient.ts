@@ -1,5 +1,6 @@
 import type { Logger } from "winston";
 import { UserError } from "../exceptions";
+import { serializeError } from "../utils";
 
 const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 const MAX_ATTEMPTS = 2;
@@ -31,6 +32,7 @@ export async function fetchAi(
 
       context.logger.error("AI provider request failed", {
         provider: context.provider,
+        url,
         status: response.status,
         errorBody,
         attempt,
@@ -58,6 +60,7 @@ export async function fetchAi(
       if (isTimeoutError(error)) {
         context.logger.error("AI provider request timed out", {
           provider: context.provider,
+          url,
           timeoutMs: context.timeoutMs,
           attempt,
         });
@@ -67,6 +70,12 @@ export async function fetchAi(
         );
       }
 
+      context.logger.error("AI provider request error", {
+        provider: context.provider,
+        url,
+        attempt,
+        error: serializeError(error),
+      });
       throw error;
     }
   }

@@ -1,6 +1,6 @@
 import { UserError } from "../exceptions";
 import { GrpcError } from "../grpcService";
-import { createLogger } from "../utils";
+import { createLogger, serializeError } from "../utils";
 import type {
   AdvancedResponse,
   MessageContext,
@@ -32,14 +32,19 @@ export class MessageHandlerService {
   ) {}
 
   async handleMessage(ctx: MessageContext) {
+    const startedAt = Date.now();
     const handler = this.handlers.find((h) => h.shouldHandle(ctx, chatStatus));
 
     if (!handler) {
       return;
     }
 
-    this.logger.info(`Message will be handled by ${handler.constructor.name}`, {
+    const handlerName = handler.constructor.name;
+
+    this.logger.info(`Message will be handled by ${handlerName}`, {
       correlationId: ctx.correlationId,
+      chatId: ctx.message.chat.id,
+      handler: handlerName,
     });
 
     try {
@@ -55,55 +60,85 @@ export class MessageHandlerService {
       await this.telegramService.sendMessage(chatId, message, options);
 
       if (isAdvancedResponse) {
-        await this.runPostMessageHandler(ctx, response);
+        await this.runPostMessageHandler(ctx, response, handlerName);
       }
-    } catch (e: unknown) {
-      await this.handleError(ctx, e as Error);
+
+      this.logger.info("Message handled successfully", {
+        correlationId: ctx.correlationId,
+        chatId,
+        handler: handlerName,
+        durationMs: Date.now() - startedAt,
+      });
+    } catch (error: unknown) {
+      await this.handleError(ctx, handlerName, error, startedAt);
     }
   }
 
   private async runPostMessageHandler(
     ctx: MessageContext,
     response: AdvancedResponse,
+    handlerName: string,
   ) {
     try {
       if (response.postMessageHandle) {
         await response.postMessageHandle();
       }
-    } catch (e: unknown) {
-      this.logger.error({
-        message: e,
+    } catch (error: unknown) {
+      this.logger.error("Post-message hook failed", {
+        handler: handlerName,
         correlationId: ctx.correlationId,
+        chatId: ctx.message.chat.id,
         originalMessage: describeMessage(ctx),
+        error: serializeError(error),
       });
     }
   }
 
-  private async handleError(ctx: MessageContext, e: Error) {
-    if (e instanceof UserError) {
-      await ctx.telegram.sendMessage(ctx.message.chat.id, e.message);
-      return;
-    }
-
-    if (e instanceof GrpcError) {
-      await this.handleGrpcError(ctx, e);
-      return;
-    }
-
-    await ctx.telegram.sendMessage(
-      ctx.message.chat.id,
-      "Ocurrio un error. Por favor vuelve a intentar",
-    );
-    chatStatus.delete(ctx.message.chat.id);
-
-    this.logger.error({
-      message: e,
+  private async handleError(
+    ctx: MessageContext,
+    handlerName: string,
+    error: unknown,
+    startedAt: number,
+  ) {
+    const chatId = ctx.message.chat.id;
+    const logContext = {
+      handler: handlerName,
       correlationId: ctx.correlationId,
+      chatId,
+      durationMs: Date.now() - startedAt,
       originalMessage: describeMessage(ctx),
-    });
-  }
+      error: serializeError(error),
+    };
 
-  private async handleGrpcError(ctx: MessageContext, e: GrpcError) {
-    await ctx.telegram.sendMessage(ctx.message.chat.id, e.getUserMessage());
+    let userMessage = "Ocurrio un error. Por favor vuelve a intentar";
+
+    if (error instanceof UserError) {
+      userMessage = error.message;
+      this.logger.warn("Handler failed with user-facing error", {
+        ...logContext,
+        userMessage,
+      });
+    } else if (error instanceof GrpcError) {
+      userMessage = error.getUserMessage();
+      this.logger.warn("gRPC expense was rejected", {
+        ...logContext,
+        grpcResponseCode: error.code,
+        userId: error.expenseRequest.userId,
+        userMessage,
+      });
+    } else {
+      chatStatus.delete(chatId);
+      this.logger.error("Unhandled handler error", logContext);
+    }
+
+    try {
+      await ctx.telegram.sendMessage(chatId, userMessage);
+    } catch (sendError: unknown) {
+      this.logger.error("Failed to send error message to Telegram", {
+        ...logContext,
+        userMessage,
+        sendError: serializeError(sendError),
+      });
+    }
   }
 }

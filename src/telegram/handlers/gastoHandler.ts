@@ -109,7 +109,10 @@ export class GastoHandler implements MessageHandler {
       expenseInfo,
     };
 
-    await this.grpcService.addExpense(expenseRequest);
+    await this.grpcService.addExpense(expenseRequest, {
+      correlationId: ctx.correlationId,
+      source: GastoHandler.name,
+    });
 
     const message = buildExpenseSummary(expenseInfo);
 
